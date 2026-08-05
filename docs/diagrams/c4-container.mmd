@@ -1,0 +1,134 @@
+%% C4 Container diagram for SportLegion.
+%% Source of truth: ARCHITECTURE.md §Services, §Storage; ADR-0071 (nine services);
+%% ADR-0031 (active-active, three peer hosts); ADR-0093 (IN payment providers).
+%% Status: Provisional (tracks Proposed ADRs; revise as code lands).
+
+flowchart TB
+    subgraph Clients
+        MsgUser["Messenger user<br/>(Telegram / WhatsApp /<br/>Messenger / iMessage)"]
+        WebUser["Web user<br/>(future)"]
+        AdminUser["Admin user"]
+    end
+
+    subgraph Edge
+        CF["Cloudflare<br/>DNS + WAF + LB<br/>geo-steering + Zero Trust"]
+        NGX["nginx sidecar per service<br/>+ HAProxy<br/>(ADR-0076, ADR-0090)"]
+    end
+
+    subgraph Apps["Application services — all nine on each of the three hosts (ADR-0071, ADR-0031)"]
+        Booking["sportlegion_booking :8001<br/>transactional core<br/>bookings / catalog / users / auth"]
+        Bot["sportlegion_bot :8002<br/>multi-messenger ingress"]
+        AI["sportlegion_ai :8003<br/>LangGraph RAG assistant"]
+        Pay["sportlegion_payments :8004<br/>provider routing + webhooks"]
+        Notif["sportlegion_notifications :8005<br/>push / email / SMS / voice"]
+        Search["sportlegion_search :8006<br/>ElasticSearch query layer"]
+        Wh["sportlegion_warehouse :8007<br/>Debezium + dbt + Airflow"]
+        RT["sportlegion_realtime :8008<br/>WebSocket / SSE"]
+        Mkt["sportlegion_marketing :8009<br/>campaigns / experiments"]
+    end
+
+    subgraph Storage["Storage tier"]
+        PG[("PostgreSQL 16<br/>Patroni HA + etcd<br/>database-per-service (ADR-0072)")]
+        RedisLocal[("Redis — host-local<br/>cache / RAG cache")]
+        RedisShared[("Redis — shared<br/>FSM / refresh / rate-limit")]
+        RMQ[("RabbitMQ<br/>sportlegion.events + DLX<br/>+ CDC transport")]
+        ES[("ElasticSearch<br/>3-node, per-tenant indexes")]
+        Qdrant[("Qdrant<br/>vector store")]
+        MinIO[("MinIO<br/>S3-compatible<br/>site-replication")]
+        CH[("ClickHouse<br/>analytics warehouse")]
+    end
+
+    subgraph Platform["Platform services"]
+        Vault["Vault<br/>secrets + PKI + JWT issuance"]
+        OPA["OPA sidecar<br/>service-to-service authz"]
+        Unleash["Unleash<br/>feature flags"]
+        OTEL["OTel Collector<br/>sidecar per host"]
+        Prom["Prometheus"]
+        Loki["Loki"]
+        Jaeger["Jaeger"]
+        Langfuse["Langfuse<br/>LLM observability"]
+    end
+
+    subgraph ExternalAPIs["External APIs"]
+        LLM["LLM providers<br/>OpenAI / Anthropic / Google<br/>DeepSeek / xAI / Sarvam"]
+        CohereAPI["Cohere Rerank"]
+        PaySt["Stripe<br/>(EU + US)"]
+        PayIn["Razorpay / Cashfree<br/>(IN)"]
+        MsgAPI["Messenger APIs<br/>Telegram / WhatsApp via Gupshup /<br/>Messenger / iMessage"]
+        NotifAPI["MSG91 (IN SMS) / Exotel (voice) /<br/>email + push providers"]
+    end
+
+    MsgUser --> MsgAPI
+    MsgAPI --> CF
+    WebUser --> CF
+    AdminUser --> CF
+
+    CF --> NGX
+    NGX --> Booking
+    NGX --> Bot
+    NGX --> Pay
+    NGX --> RT
+    NGX --> Search
+    NGX --> Mkt
+
+    Bot -->|HTTPS + JWT| Booking
+    Booking -->|mTLS + SPIFFE JWT| AI
+    Pay -->|booking:status:write| Booking
+    Mkt -->|delegated delivery| Notif
+    Search --> ES
+    RT --> RedisShared
+
+    Booking --> PG
+    Booking --> RedisLocal
+    Booking --> RedisShared
+    Booking --> RMQ
+    Booking --> MinIO
+
+    Pay --> PG
+    Pay --> RMQ
+    Pay --> PaySt
+    Pay --> PayIn
+
+    Notif --> PG
+    Notif --> RMQ
+    Notif --> NotifAPI
+
+    Bot --> RedisShared
+    Bot --> RedisLocal
+    Bot --> MsgAPI
+
+    AI --> Qdrant
+    AI --> MinIO
+    AI --> RMQ
+    AI --> LLM
+    AI --> CohereAPI
+    AI --> Langfuse
+
+    Mkt --> PG
+    Mkt --> RMQ
+
+    Wh --> CH
+    Wh --> PG
+
+    PG -.->|CDC via Debezium Server| RMQ
+    RMQ -.->|cdc.* consumers| CH
+
+    Apps -.->|OTLP| OTEL
+    OTEL --> Prom
+    OTEL --> Loki
+    OTEL --> Jaeger
+
+    Apps --> Unleash
+    Apps --> Vault
+    NGX --> OPA
+
+    classDef app fill:#1168bd,stroke:#0b4884,color:#fff
+    classDef store fill:#438dd5,stroke:#2e6295,color:#fff
+    classDef platform fill:#85bbf0,stroke:#5083b7,color:#000
+    classDef external fill:#999,stroke:#6b6b6b,color:#fff
+    classDef edge fill:#f6a100,stroke:#8c5c00,color:#000
+    class Booking,Bot,AI,Pay,Notif,Search,Wh,RT,Mkt app
+    class PG,RedisLocal,RedisShared,RMQ,ES,Qdrant,MinIO,CH store
+    class Vault,OPA,Unleash,OTEL,Prom,Loki,Jaeger,Langfuse platform
+    class LLM,CohereAPI,PaySt,PayIn,MsgAPI,NotifAPI external
+    class CF,NGX edge

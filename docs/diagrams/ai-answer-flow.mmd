@@ -1,0 +1,76 @@
+%% AI answer flow — LangGraph StateGraph with multi-agent decomposition.
+%% Source of truth:
+%%   ADR-0016 (LangGraph StateGraph shape)
+%%   ADR-0023 (Prompt construction order)
+%%   ADR-0024 (Multi-provider router)
+%%   ADR-0025 (Structured output)
+%%   ADR-0026 (Tool calling, read-only)
+%%   ADR-0027 (Few-shot from Postgres)
+%%   ADR-0028 (Multi-agent: Retrieval / Synthesis / Safety)
+%%   ADR-0029 (AI security — moderation gates)
+%%   ADR-0043 (Reranker — Cohere primary, BGE fallback)
+%% Status: Provisional (all cited ADRs are Proposed).
+
+flowchart TB
+    Start([User query received]):::start
+
+    Start --> Validate["Rule-based validator<br/>rate-limit / shape"]
+    Validate -->|reject| Canned1["Canned response"]
+
+    Validate --> ModRouter["<b>model_router</b><br/>cheap classifier model<br/>→ RouterDecision"]
+    ModRouter -->|provider, model, fallback| IntentRouter
+
+    IntentRouter["<b>intent_router</b><br/>→ IntentClassification"]
+    IntentRouter -->|off_topic / abuse| Canned1
+
+    IntentRouter --> ModIn["<b>moderation_in</b><br/>OpenAI Moderation API"]
+    ModIn -->|flagged| Canned1
+
+    ModIn --> FewShot["Fetch few-shot pack<br/>SELECT from few_shot_examples<br/>by (intent, locale)"]
+
+    FewShot --> PromptBuild["PromptBuilder<br/>fixed block order:<br/>system · tools · few-shot<br/>│<br/>cache_control boundary<br/>│<br/>RAG context · history · query"]
+
+    PromptBuild --> Retrieval
+
+    subgraph RetrievalAgent["<b>Retrieval Agent</b> (cheap model)"]
+        Retrieval["Retrieval<br/>Qdrant similarity<br/>top-K=20"]
+        Tools["Tool calls<br/>read-only only:<br/>lookup_service / availability /<br/>lookup_master / location details"]
+        Retrieval --> Rerank["<b>reranker</b><br/>Cohere rerank-multilingual-v3.0<br/>→ top-N=5<br/>fallback: BGE-reranker"]
+        Retrieval -.->|as needed| Tools
+        Tools --> Rerank
+    end
+
+    Rerank --> Grounding["<b>grounding_check</b><br/>top-1 score ≥ 0.5?<br/>→ GroundingVerdict"]
+    Grounding -->|low confidence| Fallback["grounding_fallback<br/>'I don't have precise info…'"]
+
+    subgraph SynthesisAgent["<b>Synthesis Agent</b> (routed model)"]
+        Generator["generator<br/>produces DraftAnswer<br/>from EvidenceBundle only"]
+    end
+
+    Grounding -->|EvidenceBundle| Generator
+
+    Generator --> ModOut["<b>moderation_out</b><br/>Moderation on draft"]
+    ModOut -->|flagged| Canned1
+
+    subgraph SafetyAgent["<b>Safety Agent</b> (Claude Sonnet, pinned)"]
+        SafetyReview["safety_reviewer<br/>→ SafetyVerdict<br/>approved? disclaimers? revisions?"]
+    end
+
+    ModOut --> SafetyReview
+    SafetyReview -->|revisions requested<br/>retries ≤ 2| Generator
+    SafetyReview -->|blocked| Canned1
+
+    SafetyReview -->|approved| Respond["<b>respond</b><br/>wrap in AnswerEnvelope<br/>answer + citations + disclaimers"]
+    Fallback --> Respond
+    Canned1 --> Respond
+
+    Respond --> End([Response to caller])
+
+    %% Observability — each node emits Prometheus + Langfuse + OTel spans
+    Observability[[All nodes emit:<br/>Prometheus counters<br/>Langfuse generations<br/>OTel spans<br/>Shared trace_id]]:::obs
+
+    classDef start fill:#f6a100,stroke:#8c5c00,color:#000
+    classDef obs fill:#e3e3e3,stroke:#888,color:#000,stroke-dasharray:5 5
+    style RetrievalAgent fill:#d8ecf4,stroke:#2e6295
+    style SynthesisAgent fill:#fce4d6,stroke:#b5440a
+    style SafetyAgent fill:#e7d5ea,stroke:#6b2b8a

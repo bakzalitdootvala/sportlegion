@@ -1,0 +1,36 @@
+# markdownlint configuration — consumed by the pre-commit markdownlint hook.
+# Rule reference: https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md
+
+default: true
+
+# Line length — prose in this repository is written as one paragraph per line so
+# that diffs stay reviewable sentence by sentence. Hard wrapping would make every
+# edit reflow the whole paragraph.
+MD013: false
+
+# Duplicate headings — the bilingual documents repeat structural headings
+# ("Decision", "Consequences") across sections by design.
+MD024:
+  siblings_only: true
+
+# Inline HTML — README uses <div align="center"> for the badge block and
+# <details> for collapsible sections.
+MD033: false
+
+# First line in file must be a top-level heading — README opens with the
+# centred <div> block instead.
+MD041: false
+
+# Heading levels must increment by one — the README hero block is `# Title`
+# followed by `### *tagline*`, where the level is chosen for type size inside a
+# centred <div>, not for document structure. There is no h2 to insert there.
+MD001: false
+
+# Emphasis used instead of a heading — deliberate in tables and callouts.
+MD036: false
+
+# Table column style — this repository writes delimiter rows compactly
+# (`|---|---|`) throughout. That is already a consistent style; MD060 simply
+# prefers the padded variant, and reformatting every table in the repo to
+# satisfy a cosmetic preference would bury real changes in whitespace diffs.
+MD060: false

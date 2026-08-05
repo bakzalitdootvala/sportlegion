@@ -1,0 +1,104 @@
+%% C4 Context diagram for SportLegion.
+%% Source of truth: README.md, DESIGN.md §Problem statement.
+%% Status: Provisional (tracks Proposed ADRs; revise as code lands).
+
+flowchart TB
+    subgraph People
+        Customer["Customer<br/>(books sessions, classes,<br/>resources, memberships)"]
+        Trainer["Trainer<br/>(runs sessions, programs clients)"]
+        Admin["Admin<br/>(manages catalogue, memberships)"]
+        Operator["Operator<br/>(human-in-loop handoff)"]
+    end
+
+    subgraph BH["SportLegion"]
+        System["Sport booking platform<br/>multi-messenger bot + web + AI assistant<br/>across 15 gyms / 5 cities<br/>Paris · Berlin · Rome · Los Angeles · Mumbai<br/>+ wearables + structured workout programming"]
+    end
+
+    subgraph Messengers["Messenger platforms (ADR-0057, ADR-0059)"]
+        Telegram["Telegram"]
+        WhatsApp["WhatsApp Business Cloud API<br/>via Gupshup BSP (ADR-0094)<br/>mandatory for IN"]
+        Messenger["Facebook Messenger"]
+        iMessage["Apple Messages for Business"]
+        Twilio["Twilio Conversations<br/>(SMS / webchat / escape hatch)"]
+    end
+
+    subgraph OAuth["OAuth identity providers (ADR-0058)"]
+        Google["Google"]
+        Apple["Apple"]
+        Yandex["Yandex"]
+        TgLogin["Telegram Login"]
+    end
+
+    subgraph Wearables["Wearables (ADR-0064)"]
+        Strava["Strava"]
+        Garmin["Garmin Health API"]
+        WHOOP["WHOOP"]
+        Polar["Polar"]
+    end
+
+    subgraph Payment["Payment + subscriptions"]
+        Stripe["Stripe / Stripe Subscriptions<br/>(EU + US)"]
+        Razorpay["Razorpay<br/>(IN — UPI AutoPay)"]
+        Cashfree["Cashfree<br/>(IN — secondary)"]
+    end
+
+    subgraph LLM["LLM + AI services"]
+        OpenAI["OpenAI / Anthropic / Google<br/>DeepSeek / xAI / Sarvam<br/>multi-provider router (ADR-0024, ADR-0101)"]
+        Cohere["Cohere<br/>reranker (ADR-0043)"]
+    end
+
+    Edge["Cloudflare<br/>DNS + WAF + LB + CDN"]
+
+    Customer -->|messages| Telegram
+    Customer -->|messages| WhatsApp
+    Customer -->|messages| Messenger
+    Customer -->|messages| iMessage
+    Customer -.->|SMS / webchat| Twilio
+    Customer -.->|future web| Edge
+    Customer -->|OAuth login| OAuth
+    Customer -->|wearable consent| Wearables
+
+    Telegram -->|webhook| System
+    WhatsApp -->|webhook| System
+    Messenger -->|webhook| System
+    iMessage -->|webhook| System
+    Twilio -->|webhook| System
+    Edge -->|routed traffic| System
+
+    Trainer -->|coach app via web| System
+    Admin -->|admin panel| System
+    Operator -->|handoff queue| System
+
+    System -->|outbound msgs| Telegram
+    System -->|outbound msgs| WhatsApp
+    System -->|outbound msgs| Messenger
+    System -->|outbound msgs| iMessage
+    System -->|outbound msgs| Twilio
+
+    System -->|charges, subs webhooks| Stripe
+    System -->|charges, UPI AutoPay mandates| Razorpay
+    System -->|charges| Cashfree
+
+    System -->|OIDC / OAuth callbacks| OAuth
+
+    System -->|pull activities + readiness| Wearables
+
+    System -->|LLM calls, batch, embeddings| OpenAI
+    System -->|rerank queries| Cohere
+
+    classDef person fill:#08427b,stroke:#052e56,color:#fff
+    classDef system fill:#1168bd,stroke:#0b4884,color:#fff
+    classDef external fill:#999,stroke:#6b6b6b,color:#fff
+    classDef messenger fill:#5a7d9a,stroke:#2c4054,color:#fff
+    classDef wearable fill:#63c7b2,stroke:#3f8577,color:#000
+    classDef payment fill:#fcb97d,stroke:#7a561d,color:#000
+    classDef llm fill:#b23a48,stroke:#6b2029,color:#fff
+    classDef oauth fill:#e7d5ea,stroke:#6b2b8a,color:#000
+    class Customer,Trainer,Admin,Operator person
+    class System system
+    class Edge external
+    class Telegram,WhatsApp,Messenger,iMessage,Twilio messenger
+    class Strava,Garmin,WHOOP,Polar wearable
+    class Stripe,Razorpay,Cashfree payment
+    class OpenAI,Cohere llm
+    class Google,Apple,Yandex,TgLogin oauth

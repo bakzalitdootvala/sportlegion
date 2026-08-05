@@ -1,0 +1,121 @@
+{# ============================================================
+   Per-service site config — sportlegion API surface
+   Routes /api/v1/{service}/ to HAProxy app backend.
+   ============================================================ #}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name api.{{ tenant_domain | default('sportlegion.com') }};
+
+    ssl_certificate /etc/nginx/origin-cert.pem;
+    ssl_certificate_key /etc/nginx/origin-cert.key;
+
+    # Security headers
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Content-Security-Policy $csp_header always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(self), interest-cohort=()" always;
+
+    # Global rate limit (ADR-0113)
+    limit_req zone=global_rate burst=200 nodelay;
+    limit_conn per_ip_conn 50;
+
+    # Generate request_id if not set by Cloudflare
+    set $request_id $http_cf_ray;
+    if ($request_id = "") {
+        set $request_id $request_id_var;
+    }
+
+    # ============================================================
+    # Auth endpoints — tighter rate limits
+    # ============================================================
+    location ~ ^/api/v1/auth/(login|refresh) {
+        limit_req zone=auth_rate burst=5 nodelay;
+        proxy_pass http://haproxy_app;
+        include /etc/nginx/proxy-params.conf;
+    }
+
+    location = /api/v1/auth/signup {
+        limit_req zone=signup_rate burst=2 nodelay;
+        proxy_pass http://haproxy_app;
+        include /etc/nginx/proxy-params.conf;
+    }
+
+    # ============================================================
+    # AI endpoints — LLM cost-aware rate limits
+    # ============================================================
+    location /api/v1/ai/ {
+        limit_req zone=ai_rate burst=10 nodelay;
+        proxy_pass http://haproxy_app;
+        include /etc/nginx/proxy-params.conf;
+        proxy_read_timeout 60s;        # LLM calls can take 30-60s
+    }
+
+    # ============================================================
+    # Webhooks — provider-IP allowlisted at Cloudflare WAF level
+    # ============================================================
+    location /webhooks/ {
+        limit_req zone=webhook_rate burst=500 nodelay;
+        proxy_pass http://haproxy_app;
+        include /etc/nginx/proxy-params.conf;
+        proxy_read_timeout 30s;
+    }
+
+    # ============================================================
+    # WebSocket — sportlegion_realtime
+    # ============================================================
+    location /ws {
+        proxy_pass http://haproxy_app;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 3600s;       # long-lived
+        proxy_send_timeout 3600s;
+    }
+
+    # ============================================================
+    # SSE — sportlegion_realtime + sportlegion_ai streaming
+    # ============================================================
+    location ~ ^/(sse|api/v1/conversations/.+/stream) {
+        proxy_pass http://haproxy_app;
+        proxy_http_version 1.1;
+        proxy_set_header Connection '';
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+    }
+
+    # ============================================================
+    # General API
+    # ============================================================
+    location /api/v1/ {
+        proxy_pass http://haproxy_app;
+        include /etc/nginx/proxy-params.conf;
+    }
+
+    # ============================================================
+    # Health check (Cloudflare can probe; not routed to backend)
+    # ============================================================
+    location = /healthz {
+        access_log off;
+        return 200 "ok\n";
+        add_header Content-Type text/plain;
+    }
+
+    # ============================================================
+    # Block sensitive paths
+    # ============================================================
+    location ~ /\.(?!well-known) {
+        deny all;
+        return 404;
+    }
+
+    location ~ /(README|CHANGELOG|LICENSE|\.git|\.env) {
+        deny all;
+        return 404;
+    }
+}

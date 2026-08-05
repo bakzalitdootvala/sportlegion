@@ -1,0 +1,29 @@
+# =============================================================================
+# fail2ban — protect SSH (per ADR-0112)
+# Even though SSH listens on WireGuard interface only, fail2ban catches
+# accidental misconfiguration + bastion-host abuse patterns.
+# =============================================================================
+
+[DEFAULT]
+bantime = 86400         # 24h ban
+findtime = 600          # 10min observation window
+maxretry = 3
+backend = systemd
+ignoreip = 127.0.0.1/8 ::1
+
+[sshd]
+enabled = true
+port = 22
+filter = sshd
+logpath = %(sshd_log)s
+maxretry = 3
+bantime = 86400
+
+[recidive]
+enabled = true
+filter = recidive
+logpath = /var/log/fail2ban.log
+banaction = iptables-allports
+bantime = 604800        # 1 week for repeat offenders
+findtime = 86400
+maxretry = 5

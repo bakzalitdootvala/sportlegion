@@ -1,0 +1,105 @@
+%% Active-active deployment topology.
+%% Source of truth: ADR-0031 (host roles), ADR-0088 (synchronous replication),
+%% ADR-0079 (RabbitMQ cluster), ADR-0045 (MinIO site-replication).
+%% Status: Provisional (ADRs are Proposed; revise when infrastructure materialises).
+
+flowchart TB
+    subgraph Internet
+        UserEU["Users — Europe"]
+        UserUS["Users — Americas"]
+        UserIN["Users — India"]
+    end
+
+    subgraph Edge["Cloudflare edge"]
+        CF["DNS proxied<br/>WAF · LB with geo-steering<br/>TLS termination"]
+    end
+
+    subgraph HostA["Host A — EU (Frankfurt)"]
+        direction TB
+        AApp["all 9 services"]
+        APG[("Postgres<br/>PRIMARY")]
+        AEtcd["etcd voter"]
+        ARedisL[("Redis local")]
+        AMinIO[("MinIO")]
+        ARMQ[("RabbitMQ node")]
+    end
+
+    subgraph HostB["Host B — US"]
+        direction TB
+        BApp["all 9 services"]
+        BPG[("Postgres<br/>SYNC STANDBY")]
+        BEtcd["etcd voter"]
+        BRedisL[("Redis local")]
+        BMinIO[("MinIO")]
+        BRMQ[("RabbitMQ node")]
+    end
+
+    subgraph HostC["Host C — IN (Mumbai)"]
+        direction TB
+        CApp["all 9 services"]
+        CPG[("Postgres<br/>SYNC STANDBY")]
+        CEtcd["etcd voter"]
+        CRedisL[("Redis local")]
+        CMinIO[("MinIO")]
+        CRMQ[("RabbitMQ node")]
+    end
+
+    subgraph SharedState["Cross-origin shared state"]
+        RedisShared[("Redis shared cluster<br/>Sentinel-managed<br/>primary + replicas")]
+    end
+
+    UserEU --> CF
+    UserUS --> CF
+    UserIN --> CF
+
+    CF -->|nearest healthy origin| AApp
+    CF -->|nearest healthy origin| BApp
+    CF -->|nearest healthy origin| CApp
+
+    AApp --> APG
+    BApp -->|WAN writes| APG
+    CApp -->|WAN writes| APG
+    APG ==>|synchronous replication<br/>commit needs ANY 2| BPG
+    APG ==>|synchronous replication<br/>commit needs ANY 2| CPG
+    BApp -.->|local reads| BPG
+    CApp -.->|local reads| CPG
+
+    AEtcd <--> BEtcd
+    BEtcd <--> CEtcd
+    CEtcd <--> AEtcd
+
+    AApp --> ARedisL
+    BApp --> BRedisL
+    CApp --> CRedisL
+
+    AApp --> RedisShared
+    BApp --> RedisShared
+    CApp --> RedisShared
+
+    AMinIO <-->|site-replication<br/>async| BMinIO
+    BMinIO <-->|site-replication<br/>async| CMinIO
+    CMinIO <-->|site-replication<br/>async| AMinIO
+
+    AApp --> AMinIO
+    BApp --> BMinIO
+    CApp --> CMinIO
+
+    AApp --> ARMQ
+    BApp --> BRMQ
+    CApp --> CRMQ
+    ARMQ <-->|one cluster<br/>quorum queues| BRMQ
+    BRMQ <-->|one cluster<br/>quorum queues| CRMQ
+    CRMQ <-->|one cluster<br/>quorum queues| ARMQ
+
+    classDef app fill:#1168bd,stroke:#0b4884,color:#fff
+    classDef primarydb fill:#b23a48,stroke:#6b2029,color:#fff
+    classDef syncdb fill:#fcb97d,stroke:#7a561d,color:#000
+    classDef quorum fill:#5a7d9a,stroke:#2c4054,color:#fff
+    classDef store fill:#438dd5,stroke:#2e6295,color:#fff
+    classDef edge fill:#f6a100,stroke:#8c5c00,color:#000
+    class AApp,BApp,CApp app
+    class APG primarydb
+    class BPG,CPG syncdb
+    class AEtcd,BEtcd,CEtcd quorum
+    class ARedisL,BRedisL,CRedisL,AMinIO,BMinIO,CMinIO,ARMQ,BRMQ,CRMQ,RedisShared store
+    class CF edge

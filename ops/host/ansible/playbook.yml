@@ -1,0 +1,193 @@
+---
+# =============================================================================
+# Host hardening + edge stack provisioning
+# Per ADR-0089 (WireGuard), ADR-0090 (edge LB), ADR-0091 (RAID 1),
+#     ADR-0111 (zero-trust), ADR-0112 (host hardening), ADR-0113 (DDoS).
+#
+# Usage:
+#   cp inventory.yml.example inventory.yml   # fill in real values
+#   ansible-playbook -i inventory.yml playbook.yml
+#
+# Idempotent — safe to re-run on every config change.
+# =============================================================================
+
+- name: Sportlegion host provisioning
+  hosts: all
+  become: true
+  serial: 1   # one host at a time; safer for HA cluster
+
+  tasks:
+    # =========================================================================
+    # Sysctl — kernel hardening (ADR-0112)
+    # =========================================================================
+    - name: Deploy sysctl hardening
+      copy:
+        src: ../sysctl.d/99-sportlegion.conf
+        dest: /etc/sysctl.d/99-sportlegion.conf
+        owner: root
+        group: root
+        mode: '0644'
+      notify: reload sysctl
+
+    # =========================================================================
+    # SSH — hardened sshd (ADR-0112)
+    # =========================================================================
+    - name: Deploy sshd_config
+      template:
+        src: ../sshd_config.j2
+        dest: /etc/ssh/sshd_config
+        owner: root
+        group: root
+        mode: '0600'
+        validate: '/usr/sbin/sshd -t -f %s'
+      notify: restart sshd
+
+    # =========================================================================
+    # fail2ban
+    # =========================================================================
+    - name: Deploy fail2ban jail.local
+      copy:
+        src: ../fail2ban/jail.local
+        dest: /etc/fail2ban/jail.local
+        owner: root
+        group: root
+        mode: '0644'
+      notify: restart fail2ban
+
+    # =========================================================================
+    # nftables firewall (ADR-0112)
+    # =========================================================================
+    - name: Deploy nftables ruleset
+      template:
+        src: ../../firewall/nftables.conf.j2
+        dest: /etc/nftables.conf
+        owner: root
+        group: root
+        mode: '0644'
+        validate: 'nft -c -f %s'
+      notify: reload nftables
+
+    - name: Deploy Cloudflare-IPs update script
+      copy:
+        src: ../../firewall/cloudflare-ips-update.sh
+        dest: /usr/local/bin/cloudflare-ips-update.sh
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Schedule Cloudflare-IPs daily refresh
+      cron:
+        name: cloudflare-ips-refresh
+        hour: '3'
+        minute: '0'
+        job: '/usr/local/bin/cloudflare-ips-update.sh'
+        user: root
+
+    # =========================================================================
+    # Docker daemon hardening (ADR-0112)
+    # =========================================================================
+    - name: Deploy Docker daemon.json
+      template:
+        src: ../daemon.json.j2
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: '0644'
+      notify: restart docker
+
+    # =========================================================================
+    # Edge stack — Nginx, HAProxy app, HAProxy DB, keepalived (ADR-0090)
+    # =========================================================================
+    - name: Deploy Nginx main config
+      template:
+        src: ../../edge/nginx.conf.j2
+        dest: /etc/nginx/nginx.conf
+        owner: root
+        group: root
+        mode: '0644'
+        validate: 'nginx -t -c %s'
+      notify: reload nginx
+
+    - name: Deploy Nginx site configs
+      template:
+        src: "{{ item }}"
+        dest: "/etc/nginx/sites-enabled/{{ item | basename | regex_replace('\\.j2$', '') }}"
+        owner: root
+        group: root
+        mode: '0644'
+      with_fileglob:
+        - ../../edge/nginx-sites/*.conf.j2
+      notify: reload nginx
+
+    - name: Deploy HAProxy app config
+      template:
+        src: ../../edge/haproxy-app.cfg.j2
+        dest: /etc/haproxy/haproxy.cfg
+        owner: root
+        group: haproxy
+        mode: '0640'
+        validate: 'haproxy -c -f %s'
+      notify: restart haproxy-app
+
+    - name: Deploy HAProxy DB-front config
+      template:
+        src: ../../edge/haproxy-db.cfg.j2
+        dest: /etc/haproxy/haproxy-db.cfg
+        owner: root
+        group: haproxy
+        mode: '0640'
+        validate: 'haproxy -c -f %s'
+      notify: restart haproxy-db
+
+    - name: Deploy keepalived config
+      template:
+        src: ../../edge/keepalived.conf.j2
+        dest: /etc/keepalived/keepalived.conf
+        owner: root
+        group: root
+        mode: '0644'
+      notify: restart keepalived
+
+  handlers:
+    - name: reload sysctl
+      command: sysctl --system
+
+    - name: restart sshd
+      service:
+        name: ssh
+        state: restarted
+
+    - name: restart fail2ban
+      service:
+        name: fail2ban
+        state: restarted
+
+    - name: reload nftables
+      service:
+        name: nftables
+        state: reloaded
+
+    - name: restart docker
+      service:
+        name: docker
+        state: restarted
+
+    - name: reload nginx
+      service:
+        name: nginx
+        state: reloaded
+
+    - name: restart haproxy-app
+      service:
+        name: haproxy
+        state: restarted
+
+    - name: restart haproxy-db
+      service:
+        name: haproxy-db
+        state: restarted
+
+    - name: restart keepalived
+      service:
+        name: keepalived
+        state: restarted

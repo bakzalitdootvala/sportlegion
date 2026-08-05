@@ -1,0 +1,79 @@
+{# ============================================================
+   HAProxy DB-front — Patroni-aware Postgres routing
+   Per ADR-0019, ADR-0090.
+   ============================================================ #}
+
+global
+    maxconn 4096
+    nbthread 2
+    log /dev/log local0 info
+    user haproxy
+    group haproxy
+    daemon
+    stats socket /var/run/haproxy-db.sock mode 660 level admin
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    timeout connect 5s
+    timeout client 30s
+    timeout server 30s
+    retries 3
+
+# ============================================================
+# Frontend :5000 — Postgres WRITES (route to current Patroni primary)
+# ============================================================
+frontend pg_writes
+    bind {{ wireguard_ip }}:5000
+    bind 127.0.0.1:5000
+    default_backend pg_primary
+
+backend pg_primary
+    option httpchk
+    http-check send meth GET uri /primary
+    http-check expect status 200
+
+    # Each Patroni node exposes REST :8108/primary returning 200 only on primary
+    server postgres-eu  10.0.0.1:5432 check port 8108 inter 3s fall 2 rise 2
+    server postgres-us  10.0.0.2:5432 check port 8108 inter 3s fall 2 rise 2
+    server postgres-in  10.0.0.3:5432 check port 8108 inter 3s fall 2 rise 2
+
+# ============================================================
+# Frontend :5001 — Postgres READS (load-balanced across replicas)
+# ============================================================
+frontend pg_reads
+    bind {{ wireguard_ip }}:5001
+    bind 127.0.0.1:5001
+    default_backend pg_replicas
+
+backend pg_replicas
+    balance roundrobin
+    option httpchk
+    http-check send meth GET uri /replica
+    http-check expect status 200
+
+    # /replica returns 200 only on replicas (not on primary)
+    server postgres-eu  10.0.0.1:5432 check port 8108 inter 3s fall 2 rise 2
+    server postgres-us  10.0.0.2:5432 check port 8108 inter 3s fall 2 rise 2
+    server postgres-in  10.0.0.3:5432 check port 8108 inter 3s fall 2 rise 2
+
+# ============================================================
+# Frontend :5002 — read-replica with sync-only preference
+# Used by services that need read-after-write consistency
+# (only sync replicas, per ADR-0088)
+# ============================================================
+frontend pg_reads_sync
+    bind {{ wireguard_ip }}:5002
+    bind 127.0.0.1:5002
+    default_backend pg_sync_replicas
+
+backend pg_sync_replicas
+    balance roundrobin
+    option httpchk
+    http-check send meth GET uri /sync
+    http-check expect status 200
+
+    server postgres-eu  10.0.0.1:5432 check port 8108 inter 3s fall 2 rise 2
+    server postgres-us  10.0.0.2:5432 check port 8108 inter 3s fall 2 rise 2
+    server postgres-in  10.0.0.3:5432 check port 8108 inter 3s fall 2 rise 2

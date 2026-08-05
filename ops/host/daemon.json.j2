@@ -1,0 +1,28 @@
+{
+  "_comment": "Docker daemon hardening per ADR-0112. Rendered by Ansible. NOTE: userns-remap is incompatible with network_mode: host — the five host-network infrastructure services (postgres, rabbitmq, etcd, vault, clickhouse) must declare userns: host in compose to opt out; every other container stays remapped.",
+  "userland-proxy": false,
+  "iptables": true,
+  "live-restore": true,
+  "log-driver": "journald",
+  "log-opts": {
+    "tag": "{{ '{{' }}.Name{{ '}}' }}/{{ '{{' }}.ID{{ '}}' }}"
+  },
+  "storage-driver": "overlay2",
+  "no-new-privileges": true,
+  "icc": false,
+  "userns-remap": "default",
+  "default-ulimits": {
+    "nofile": {
+      "Hard": 65536,
+      "Soft": 65536,
+      "Name": "nofile"
+    }
+  },
+  "default-address-pools": [
+    {"base": "172.20.0.0/16", "size": 24}
+  ],
+  "log-level": "info",
+  "ip-forward": false,
+  "ip-masq": true,
+  "registry-mirrors": []
+}

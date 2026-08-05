@@ -1,0 +1,72 @@
+{# ============================================================
+   keepalived — VIP failover for HAProxy HA
+   Per ADR-0090.
+
+   Master/backup roles cycle between hosts based on host_id.
+   ============================================================ #}
+
+global_defs {
+    router_id sportlegion_haproxy_{{ host_id }}
+    enable_script_security
+    script_user nobody
+}
+
+# Health check — confirms HAProxy on this host is responsive
+vrrp_script chk_haproxy {
+    script "/usr/bin/pgrep -x haproxy >/dev/null"
+    interval 2
+    weight -20
+    fall 2
+    rise 2
+}
+
+# VRRP instance for app-VIP
+vrrp_instance APP_VIP {
+    {% if host_id == 'eu' %}
+    state MASTER
+    priority 110
+    {% else %}
+    state BACKUP
+    priority {{ 100 if host_id == 'us' else 90 }}
+    {% endif %}
+    interface {{ public_interface | default('eth0') }}
+    virtual_router_id 51
+    advert_int 1
+    authentication {
+        auth_type PASS
+        auth_pass {{ keepalived_app_password }}    # rendered from Vault
+    }
+    virtual_ipaddress {
+        {{ vip_app_address }}/32
+    }
+    track_script {
+        chk_haproxy
+    }
+    notify_master "/etc/keepalived/scripts/notify_master.sh"
+    notify_backup "/etc/keepalived/scripts/notify_backup.sh"
+    notify_fault "/etc/keepalived/scripts/notify_fault.sh"
+}
+
+# VRRP instance for DB-front-VIP (separate VIP for HAProxy DB-front)
+vrrp_instance DB_FRONT_VIP {
+    {% if host_id == 'eu' %}
+    state MASTER
+    priority 110
+    {% else %}
+    state BACKUP
+    priority {{ 100 if host_id == 'us' else 90 }}
+    {% endif %}
+    interface wg0    # internal VIP on WireGuard interface
+    virtual_router_id 52
+    advert_int 1
+    authentication {
+        auth_type PASS
+        auth_pass {{ keepalived_db_password }}     # rendered from Vault
+    }
+    virtual_ipaddress {
+        {{ vip_db_address }}/32
+    }
+    track_script {
+        chk_haproxy
+    }
+}

@@ -1,0 +1,27 @@
+# Example tfvars — placeholders only.
+# Copy to terraform.tfvars (gitignored) with REAL values rendered from Vault.
+# See ops/terraform/README.md for vault agent setup.
+
+# Cloudflare
+cloudflare_api_token        = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/cloudflare/api_token"
+cloudflare_account_id       = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/cloudflare/account_id"
+cloudflare_zone_id_primary  = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/cloudflare/zone_id_primary"
+
+# Backblaze B2
+b2_application_key_id       = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/b2/key_id"
+b2_application_key          = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/b2/key"
+
+# Grafana Cloud
+grafana_cloud_api_key       = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/grafana_cloud/api_key"
+grafana_cloud_org_slug      = "sportlegion"
+
+# Tailscale
+tailscale_api_key           = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/tailscale/api_key"
+tailscale_tailnet           = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/tailscale/tailnet"
+
+# GitHub
+github_token                = "REPLACE_FROM_VAULT_secret/sportlegion/terraform/github/token"
+github_owner                = "bakzalitdootvala"
+
+# Environment
+environment                 = "production"

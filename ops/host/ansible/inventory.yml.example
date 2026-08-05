@@ -1,0 +1,46 @@
+# =============================================================================
+# Ansible inventory — three peer-class hosts
+# Per ADR-0086, ADR-0112.
+# Copy to inventory.yml (gitignored) and fill in real values.
+# =============================================================================
+
+all:
+  vars:
+    operator_user: operator
+    public_interface: eth0
+    environment: production
+    keepalived_app_password: "RENDERED_FROM_VAULT_AT_RUNTIME"
+    keepalived_db_password: "RENDERED_FROM_VAULT_AT_RUNTIME"
+    vip_app_address: 10.0.0.100
+    vip_db_address: 10.0.0.101
+    wireguard_peers:
+      - 10.0.0.1
+      - 10.0.0.2
+      - 10.0.0.3
+    wireguard_peer_publics:
+      - "REPLACE_WITH_HOST_A_PUBLIC_IP"
+      - "REPLACE_WITH_HOST_B_PUBLIC_IP"
+      - "REPLACE_WITH_HOST_C_PUBLIC_IP"
+    postgres_cluster: "{{ wireguard_peers }}"
+    etcd_cluster: "{{ wireguard_peers }}"
+    vault_cluster: "{{ wireguard_peers }}"
+    rabbitmq_cluster: "{{ wireguard_peers }}"
+    clickhouse_cluster: "{{ wireguard_peers }}"
+    elasticsearch_cluster: "{{ wireguard_peers }}"
+    admin_bastion_ipv4:
+      - "REPLACE_WITH_TAILSCALE_OR_TELEPORT_BASTION_IP_1"
+      - "REPLACE_WITH_TAILSCALE_OR_TELEPORT_BASTION_IP_2"
+
+  hosts:
+    host-eu:
+      ansible_host: "REPLACE_WITH_HOST_A_PUBLIC_IP"
+      host_id: eu
+      wireguard_ip: 10.0.0.1
+    host-us:
+      ansible_host: "REPLACE_WITH_HOST_B_PUBLIC_IP"
+      host_id: us
+      wireguard_ip: 10.0.0.2
+    host-in:
+      ansible_host: "REPLACE_WITH_HOST_C_PUBLIC_IP"
+      host_id: in
+      wireguard_ip: 10.0.0.3

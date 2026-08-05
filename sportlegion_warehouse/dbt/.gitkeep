@@ -1,0 +1,13 @@
+# dbt project lives here per ROADMAP Phase 23.
+# Structure per ADR-0084:
+#   dbt_project.yml
+#   profiles.yml.example
+#   packages.yml
+#   models/staging/
+#   models/intermediate/
+#   models/marts/
+#   snapshots/
+#   tests/
+#   macros/
+#   seeds/
+#   analyses/

@@ -1,0 +1,150 @@
+{# ============================================================
+   HAProxy app load balancer — Jinja2 template
+   Per ADR-0090, ADR-0113 layer 3.
+   ============================================================ #}
+
+global
+    maxconn 8192
+    nbthread 4
+    cpu-map auto:1/1-4 0-3
+    log /dev/log local0 info
+    user haproxy
+    group haproxy
+    daemon
+    stats socket /var/run/haproxy.sock mode 660 level admin
+    stats timeout 30s
+    tune.ssl.default-dh-param 2048
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    option redispatch
+    option forwardfor except 127.0.0.0/8
+    timeout connect 5s
+    timeout client 30s
+    timeout server 30s
+    timeout queue 60s
+    timeout http-request 10s
+    timeout http-keep-alive 15s
+    maxconn 8192
+    retries 3
+
+# ============================================================
+# Stick-table for per-source-IP abuse tracking (ADR-0113 layer 3)
+# ============================================================
+backend per_ip_track
+    stick-table type ip size 1m expire 30m \
+        store conn_cur,conn_rate(10s),http_req_rate(10s),http_err_rate(10s)
+
+# ============================================================
+# Frontend — receives from local Nginx
+# ============================================================
+frontend api_in
+    bind 127.0.0.1:8080
+    default_backend booking_workers
+
+    # Track per-source-IP rates
+    http-request track-sc0 src table per_ip_track
+
+    # Capture original client IP from X-Forwarded-For (set by Nginx)
+    http-request set-var(req.client_ip) req.hdr(X-Forwarded-For)
+
+    # Reject if abuse heuristics tripped
+    http-request deny deny_status 429 if { sc0_conn_cur gt 50 }
+    http-request deny deny_status 429 if { sc0_conn_rate gt 100 }
+    http-request deny deny_status 429 if { sc0_http_req_rate gt 500 }
+    http-request deny deny_status 429 if { sc0_http_err_rate gt 50 }
+
+    # Path-based routing to per-service backends
+    use_backend booking_workers     if { path_beg /api/v1/auth/ /api/v1/users/ /api/v1/tenants/ /api/v1/sessions/ /api/v1/classes/ /api/v1/resources/ /api/v1/bookings/ }
+    use_backend payments_workers    if { path_beg /api/v1/charges/ /api/v1/subscriptions/ /api/v1/refunds/ /api/v1/invoices/ /webhooks/razorpay /webhooks/cashfree /webhooks/stripe }
+    use_backend ai_workers          if { path_beg /api/v1/conversations/ /api/v1/recommendations/ /api/v1/embeddings/ /api/v1/wearables/ }
+    use_backend search_workers      if { path_beg /api/v1/catalog/ /api/v1/admin/search /api/v1/admin/reindex }
+    use_backend notifications_workers if { path_beg /api/v1/templates/ /api/v1/preferences/ /api/v1/dispatch/ /api/v1/deliveries/ }
+    use_backend bot_workers         if { path_beg /webhooks/telegram /webhooks/whatsapp }
+    use_backend marketing_workers   if { path_beg /api/v1/campaigns/ /api/v1/audiences/ /api/v1/experiments/ /api/v1/automation/ /api/v1/attribution/ }
+    use_backend warehouse_workers   if { path_beg /api/v1/marts/ }
+    use_backend realtime_workers    if { path_beg /ws /sse }
+
+# ============================================================
+# Per-service backends
+# ============================================================
+backend booking_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    server uvicorn-1 127.0.0.1:8001 check inter 5s fall 3 rise 2 maxconn 1024
+    server uvicorn-2 127.0.0.1:8011 check inter 5s fall 3 rise 2 maxconn 1024 backup
+
+backend payments_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    server uvicorn-1 127.0.0.1:8004 check inter 5s fall 3 rise 2 maxconn 512
+
+backend ai_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    timeout server 120s    # LLM calls can take long
+    server uvicorn-1 127.0.0.1:8003 check inter 10s fall 3 rise 2 maxconn 256
+
+backend search_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    server uvicorn-1 127.0.0.1:8006 check inter 5s fall 3 rise 2 maxconn 1024
+
+backend notifications_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    server uvicorn-1 127.0.0.1:8005 check inter 5s fall 3 rise 2 maxconn 512
+
+backend bot_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    server uvicorn-1 127.0.0.1:8002 check inter 5s fall 3 rise 2 maxconn 512
+
+backend marketing_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    server uvicorn-1 127.0.0.1:8009 check inter 5s fall 3 rise 2 maxconn 256
+
+backend warehouse_workers
+    balance leastconn
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    timeout server 60s    # analytical queries
+    server uvicorn-1 127.0.0.1:8007 check inter 5s fall 3 rise 2 maxconn 128
+
+backend realtime_workers
+    balance source       # sticky sessions for WebSocket
+    option httpchk
+    http-check send meth GET uri /healthz
+    http-check expect status 200
+    timeout server 3600s
+    timeout tunnel 3600s
+    server uvicorn-1 127.0.0.1:8008 check inter 10s fall 3 rise 2 maxconn 10000
+
+# ============================================================
+# Stats endpoint — accessible via WireGuard only
+# ============================================================
+frontend stats_in
+    bind {{ wireguard_ip }}:8404
+    stats enable
+    stats uri /haproxy
+    stats refresh 10s
+    stats admin if { src 10.0.0.0/24 }

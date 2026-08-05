@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+    branches: [master, dev]
+
+# A push that lands while an earlier run is still going cancels that run — the
+# older result is about code nobody will merge.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Lint, types, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        # --frozen: fail rather than silently re-resolve if uv.lock is stale
+        # against pyproject.toml. A lockfile that drifts in CI is a lockfile
+        # that is not pinning anything.
+        run: make install-ci
+
+      - name: Lint
+        run: make lint
+
+      - name: Type-check
+        run: make typecheck
+
+      - name: Tests
+        run: make test
+
+  docs-parity:
+    name: EN/RU documentation parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare heading structure of every bilingual pair
+        # Same check CONTRIBUTING.md documents for local use. Compares the
+        # sequence of heading levels, so it catches a reordered or dropped
+        # section, not merely a differing count. Fenced blocks are stripped —
+        # a `#` comment inside a Python example is not a heading.
+        run: |
+          headings() {
+            awk '/^```/{f=!f; next} !f && /^#{1,6} /{sub(/ .*/,""); print}' "$1"
+          }
+          status=0
+          for ru in $(git ls-files '*.ru.md'); do
+            en="${ru%.ru.md}.md"
+            if [ ! -f "$en" ]; then
+              echo "::error file=$ru::no English counterpart at $en"
+              status=1
+              continue
+            fi
+            if ! diff <(headings "$en") <(headings "$ru") > /dev/null; then
+              echo "::error file=$ru::heading structure differs from $en"
+              diff <(headings "$en") <(headings "$ru") || true
+              status=1
+            fi
+          done
+          exit $status
+
+  links:
+    name: Relative links resolve
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check every relative markdown link points at a file that exists
+        run: |
+          python3 - <<'PY'
+          import re, pathlib, sys
+
+          broken = []
+          for path in pathlib.Path(".").rglob("*.md"):
+              if any(part in {".git", ".venv", "info", ".claude"} for part in path.parts):
+                  continue
+              text = path.read_text(encoding="utf-8")
+              # Fenced blocks go first. Their ``` markers are themselves runs of
+              # backticks, so stripping inline spans while fences are still in
+              # place pairs a fence marker with the next stray backtick and
+              # shifts every span boundary after it — which leaves documented
+              # examples looking like real links.
+              text = re.sub(r"^```.*?^```", "", text, flags=re.M | re.S)
+              # Then inline code: `[x](FILE.md)` in backticks is an example of
+              # the link syntax, not a link to a file named FILE.md.
+              text = re.sub(r"`[^`]*`", "", text)
+              for match in re.finditer(r"\]\((?!https?:|#|mailto:)([^)#]+)", text):
+                  target = match.group(1).split("#")[0]
+                  if target and not (path.parent / target).resolve().exists():
+                      broken.append(f"{path}: {match.group(1)}")
+
+          for entry in broken:
+              print(f"::error::broken relative link — {entry}")
+          sys.exit(1 if broken else 0)
+          PY

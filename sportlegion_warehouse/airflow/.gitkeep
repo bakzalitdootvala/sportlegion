@@ -1,0 +1,7 @@
+# Airflow DAGs land here per ROADMAP Phase 24.
+# Categorisation per ADR-0085:
+#   dags/transformation/    — dbt run / snapshot / test / source-freshness
+#   dags/reconciliation/    — OLTP-vs-warehouse reconciliation
+#   dags/reverse_etl/       — push warehouse-derived data to operational services
+#   dags/ml/                — model retraining (placeholder until corpus exists)
+#   dags/operational/       — vacuum, archive, GDPR anonymisation, backups

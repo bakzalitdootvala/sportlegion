@@ -1,0 +1,25 @@
+# Gitleaks configuration.
+#
+# The default ruleset is kept in full — this file only narrows it where it
+# produces a provable false positive. Nothing here suppresses a file or a
+# directory wholesale: a blanket path exclusion is how a real secret gets
+# committed six months later, after everyone has forgotten why the exclusion
+# was added.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Terraform indirections that are references, never values"
+regexTarget = "match"
+regexes = [
+  # `application_key = var.b2_application_key` and every assignment of its
+  # shape. The default `generic-api-key` rule scores the variable NAME on
+  # entropy (3.97 for this one) and cannot tell a name from a value. A real
+  # credential can never take this form — HCL resolves `var.x` from tfvars or
+  # the environment, so a literal here would not be a `var.` reference at all.
+  '''=\s*var\.[a-z0-9_]+\s*$''',
+  # Same reasoning for the other two HCL indirections that carry no value.
+  '''=\s*local\.[a-z0-9_]+\s*$''',
+  '''=\s*data\.[a-z0-9_.]+\s*$''',
+]

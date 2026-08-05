@@ -1,0 +1,90 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+*.egg
+.installed.cfg
+
+# Test & coverage
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+
+# Type checkers & linters
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.pytype/
+
+# Build artifacts
+build/
+dist/
+wheels/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Dependency managers
+# uv.lock IS committed — content-hash pinning of the full transitive tree is a
+# supply-chain control per ADR-0037 (§Namespace hardening: "uv.lock is committed").
+# `make install-ci` (uv sync --frozen) and `make security-scan` (osv-scanner -L
+# uv.lock) both require it present in the tree.
+.uv/
+poetry.lock
+Pipfile.lock
+
+# IDE / editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Secrets (defense-in-depth, even if never added)
+*.pem
+*.key
+*.crt
+secrets/
+
+# Logs
+*.log
+logs/
+
+# Local data
+data/local/
+*.sqlite
+*.sqlite3
+*.db
+
+# Docker artifacts
+*.pid
+
+# Agent session state — local only, never committed.
+.claude/
+
+# Personal developer folder — work plan, design journal, scratch notes. Never committed.
+info/
+
+# Terraform — secrets rendered from Vault, never committed
+ops/terraform/terraform.tfvars
+ops/terraform/.terraform/
+ops/terraform/.terraform.lock.hcl
+ops/terraform/*.tfplan
+ops/terraform/crash.log

@@ -1,0 +1,147 @@
+# Git
+.git
+.gitignore
+.gitattributes
+.github
+
+# Personal developer folder — never part of an image
+info/
+
+# Python bytecode and build artefacts
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+*.egg
+*.egg-info
+.eggs
+build
+dist
+
+# Virtual environments
+.venv
+venv
+env
+ENV
+
+# uv caches (build container should fetch fresh)
+.uv-cache
+
+# Testing and coverage
+.pytest_cache
+.coverage
+.coverage.*
+coverage.xml
+htmlcov
+.tox
+.nox
+.hypothesis
+test-results
+
+# Type checking and linters
+.mypy_cache
+.ruff_cache
+.pyre
+.pytype
+
+# IDEs and editors
+.idea
+.vscode
+.cursor
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Pre-commit
+.pre-commit-config.yaml
+.editorconfig
+.envrc
+
+# Local secrets and env files (never bake into images)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+ops/secrets/*.enc
+ops/secrets/*.age
+secrets/
+
+# Documentation (docs site is built separately, not bundled into runtime images)
+docs
+ARCHITECTURE.md
+ARCHITECTURE.ru.md
+DESIGN.md
+DESIGN.ru.md
+CONTRIBUTING.md
+CONTRIBUTING.ru.md
+SECURITY.md
+SECURITY.ru.md
+AGENTS.md
+
+# Diagrams and binary artefacts
+docs/diagrams/*.png
+docs/diagrams/*.svg
+docs/diagrams/*.pdf
+
+# Local data, backups, models
+data
+backups
+models
+*.sqlite
+*.db
+*.bin
+*.safetensors
+*.gguf
+
+# SBOM history (large; published as OCI artefact, not bundled)
+ops/security/sbom-history
+
+# CI artefacts
+.scannerwork
+playwright-report
+trace
+*.har
+
+# Logs
+*.log
+logs
+
+# Node-side bits (if web tooling lands later)
+node_modules
+.next
+.nuxt
+.svelte-kit
+*.tsbuildinfo
+
+# Docker meta (no point baking these into a Docker image)
+Dockerfile
+Dockerfile.*
+docker-compose*.yml
+docker-compose*.yaml
+.dockerignore
+
+# Makefile and scripts not needed at runtime
+Makefile
+
+# Repo-level meta files not needed at runtime
+# LICENSE stays in the image — MIT requires the notice to travel with every copy,
+# and a distributed container image is a copy.
+README.md
+README.ru.md
+ROADMAP.md
+
+# AI / LangChain / LangGraph local caches
+.langchain
+.langgraph
+.langfuse-cache
+
+# Local override configs
+*.local.yaml
+*.local.yml
+*.local.toml

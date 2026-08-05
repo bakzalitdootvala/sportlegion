@@ -1,0 +1,38 @@
+%% Booking lifecycle state machine.
+%% Source of truth: DESIGN.md §Core domain model, ADR-0004 (exclusion constraint),
+%% ADR-0008 (hold TTL), ADR-0015 (payment providers).
+%% Status: Provisional (tracks Proposed ADRs; revise when code lands).
+
+stateDiagram-v2
+    [*] --> DRAFT: POST /v1/bookings/draft
+
+    DRAFT --> HOLD: POST /v1/bookings/{id}/hold<br/>(payment created, expires_at=now()+15m)
+    DRAFT --> CANCELLED: client cancels draft
+    DRAFT --> [*]
+
+    HOLD --> CONFIRMED: provider webhook<br/>payment.succeeded
+    HOLD --> EXPIRED: Celery Beat expire_holds<br/>every 60s (ADR-0008)
+    HOLD --> CANCELLED: user cancels hold<br/>or payment.failed
+
+    CONFIRMED --> COMPLETED: scheduled job<br/>after booking end_at + grace
+    CONFIRMED --> CANCELLED: user / admin cancel<br/>(refund policy applies)
+    CONFIRMED --> NO_SHOW: admin marks no-show<br/>(post-appointment)
+
+    COMPLETED --> [*]
+    CANCELLED --> [*]
+    EXPIRED --> [*]
+    NO_SHOW --> [*]
+
+    note right of HOLD
+        While status = HOLD AND expires_at > now(),
+        this row is visible to the EXCLUDE constraint
+        on (trainer_id, tstzrange(start_at, end_at, '[)')).
+        See ADR-0004 for the now() IMMUTABLE workaround.
+    end note
+
+    note left of CONFIRMED
+        CONFIRMED rows are permanently visible
+        to the EXCLUDE constraint — cannot overlap
+        with any other confirmed or active-hold booking
+        for the same trainer.
+    end note

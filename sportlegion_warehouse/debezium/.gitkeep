@@ -1,0 +1,3 @@
+# Debezium connector configurations land here per ROADMAP Phase 22.
+# One JSON per source database: booking, payments, notifications, search.
+# See ADR-0035 (analytics boundary CDC) and ADR-0078 (event taxonomy).

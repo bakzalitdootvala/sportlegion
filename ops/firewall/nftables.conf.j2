@@ -1,0 +1,196 @@
+{# ============================================================
+   nftables ruleset — Jinja2 template
+   Per ADR-0112. Rendered by ops/host/ansible/playbook.yml.
+
+   Variables:
+     host_id                  — eu / us / in
+     wireguard_ip             — host's WireGuard overlay IP
+     wireguard_peers          — list of all WireGuard overlay IPs
+     postgres_cluster         — list (= wireguard_peers in symmetric topology)
+     etcd_cluster             — list (= wireguard_peers)
+     vault_cluster            — list (= wireguard_peers)
+     rabbitmq_cluster         — list (= wireguard_peers)
+     clickhouse_cluster       — list (= wireguard_peers)
+     elasticsearch_cluster    — list (= wireguard_peers)
+     admin_bastion_ipv4       — list of admin-access source IPs (Tailscale / Teleport)
+   ============================================================ #}
+
+#!/usr/sbin/nft -f
+
+flush ruleset
+
+table inet sportlegion {
+    # ============================================================
+    # Sets
+    # ============================================================
+    set wireguard_peers {
+        type ipv4_addr
+        elements = { {{ wireguard_peers | join(', ') }} }
+    }
+
+    set postgres_cluster {
+        type ipv4_addr
+        elements = { {{ postgres_cluster | join(', ') }} }
+    }
+
+    set etcd_cluster {
+        type ipv4_addr
+        elements = { {{ etcd_cluster | join(', ') }} }
+    }
+
+    set vault_cluster {
+        type ipv4_addr
+        elements = { {{ vault_cluster | join(', ') }} }
+    }
+
+    set rabbitmq_cluster {
+        type ipv4_addr
+        elements = { {{ rabbitmq_cluster | join(', ') }} }
+    }
+
+    set clickhouse_cluster {
+        type ipv4_addr
+        elements = { {{ clickhouse_cluster | join(', ') }} }
+    }
+
+    set elasticsearch_cluster {
+        type ipv4_addr
+        elements = { {{ elasticsearch_cluster | join(', ') }} }
+    }
+
+    set cloudflare_ipv4 {
+        type ipv4_addr
+        flags interval
+        # Populated by /usr/local/bin/cloudflare-ips-update.sh (daily cron)
+        elements = { 0.0.0.0/0 }    # placeholder; updated at runtime
+    }
+
+    set admin_bastion_ipv4 {
+        type ipv4_addr
+        elements = { {{ admin_bastion_ipv4 | join(', ') }} }
+    }
+
+    # WireGuard real public IPs of peer hosts (handshake source)
+    set wireguard_peer_publics {
+        type ipv4_addr
+        elements = { {{ wireguard_peer_publics | join(', ') }} }
+    }
+
+    # ============================================================
+    # INPUT — default DROP
+    # ============================================================
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        # Loopback
+        iif "lo" accept
+        # Established + related
+        ct state established,related accept
+        ct state invalid drop
+
+        # ICMP rate-limited
+        ip protocol icmp limit rate 10/second accept
+        ip6 nexthdr icmpv6 limit rate 10/second accept
+
+        # Public interface — only specific allowed
+        iif "{{ public_interface | default('eth0') }}" jump input_public
+
+        # WireGuard overlay — internal protocols allow-listed
+        iif "wg0" jump input_overlay
+
+        # Anything else — drop with rate-limited log
+        log prefix "[fw-drop] " level warning limit rate 5/minute
+    }
+
+    chain input_public {
+        # SSH only from admin bastion (Tailscale/Teleport source IPs)
+        tcp dport 22 ip saddr @admin_bastion_ipv4 accept
+
+        # HTTPS — Cloudflare-pinned origins only (per ADR-0113)
+        tcp dport 443 ip saddr @cloudflare_ipv4 accept
+
+        # HTTP — only for ACME challenge (Cloudflare also)
+        tcp dport 80 ip saddr @cloudflare_ipv4 accept
+
+        # WireGuard handshake from peer real-public IPs
+        udp dport 51820 ip saddr @wireguard_peer_publics accept
+
+        # Drop everything else — logged
+        log prefix "[fw-public-drop] " level warning limit rate 5/minute
+    }
+
+    chain input_overlay {
+        # Postgres + Patroni REST — only from cluster members
+        tcp dport 5432 ip saddr @postgres_cluster accept
+        # 8108, NOT the upstream default 8008: 8008 belongs to sportlegion_realtime
+        # in the 8001-8009 application range below.
+        tcp dport 8108 ip saddr @postgres_cluster accept   # Patroni REST API
+
+        # PgBouncer
+        tcp dport 6432 ip saddr @postgres_cluster accept
+
+        # etcd (peer + client)
+        tcp dport { 2379, 2380 } ip saddr @etcd_cluster accept
+
+        # Vault Raft
+        tcp dport { 8200, 8201 } ip saddr @vault_cluster accept
+
+        # RabbitMQ — AMQP, EPMD, inter-node, management
+        tcp dport { 5672, 25672, 4369, 15672 } ip saddr @rabbitmq_cluster accept
+
+        # ClickHouse cluster
+        tcp dport { 9000, 9009, 8123 } ip saddr @clickhouse_cluster accept
+
+        # ClickHouse Keeper
+        tcp dport { 9181, 9444 } ip saddr @clickhouse_cluster accept
+
+        # ElasticSearch cluster
+        tcp dport { 9200, 9300 } ip saddr @elasticsearch_cluster accept
+
+        # MinIO — replication between sites.
+        # 9100/9101, NOT the upstream default 9000/9001: 9000 is taken by the
+        # ClickHouse native protocol above and 9001 by the Portainer Agent
+        # (ADR-0117) — every host runs all three.
+        tcp dport { 9100, 9101 } ip saddr @wireguard_peers accept
+
+        # Loki — log ingestion / replication
+        tcp dport { 3100, 7946, 9095 } ip saddr @wireguard_peers accept
+
+        # OPA bundle distribution
+        tcp dport 8181 ip saddr @wireguard_peers accept
+
+        # HAProxy DB-front (writes :5000, reads :5001, sync :5002)
+        tcp dport { 5000, 5001, 5002 } ip saddr @wireguard_peers accept
+
+        # HAProxy stats (admin via WireGuard)
+        tcp dport 8404 ip saddr @wireguard_peers accept
+
+        # Inter-service HTTP — Nginx-to-Nginx via overlay (cross-host service calls)
+        tcp dport { 8001, 8002, 8003, 8004, 8005, 8006, 8007, 8008, 8009 } ip saddr @wireguard_peers accept
+
+        # OPA query (sidecar local; only allow from same-host services usually loopback;
+        # but cross-host bundle pull also needs it)
+        tcp dport 8181 ip saddr @wireguard_peers accept
+
+        # SSH on overlay — operator access from peer hosts (rare; bastion preferred)
+        tcp dport 22 ip saddr @wireguard_peers accept
+
+        # Drop everything else with logging
+        log prefix "[fw-overlay-drop] " level warning limit rate 5/minute
+    }
+
+    # ============================================================
+    # FORWARD — drop everything (host is not a router)
+    # ============================================================
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        # Docker manages its own iptables-equivalent for container traffic
+    }
+
+    # ============================================================
+    # OUTPUT — accept by default; future-harden with egress filtering
+    # ============================================================
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}

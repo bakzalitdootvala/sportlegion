@@ -1,0 +1,80 @@
+%% C4 Component diagram for sportlegion_booking.
+%% Source of truth: DESIGN.md §Core domain model, ADR-0002, ADR-0046.
+%% Status: Provisional (tracks Proposed ADRs; revise when code lands).
+
+flowchart TB
+    subgraph Upstream["Upstream clients"]
+        BotClient["sportlegion_bot"]
+        WebClient["Web frontend (future)"]
+        Admin["Admin panel (SQLAdmin + custom)"]
+    end
+
+    subgraph API["FastAPI application"]
+        direction TB
+        Router["Versioned routers<br/>/v1/auth /v1/bookings /v1/catalog<br/>/v1/me /v1/admin /v1/hooks<br/>(see ADR-0036)"]
+        Middleware["Middleware stack<br/>CORS · RequestID · Auth (JWT)<br/>Rate limit (slowapi) · SecurityHeaders<br/>Log sanitiser · OTel"]
+        DTOs["DTO layer<br/>Request / Response per API version<br/>(ADR-0046)"]
+        Mappers["Mappers<br/>ORM ↔ DTO hand-written<br/>(ADR-0046)"]
+    end
+
+    subgraph Services["Service layer"]
+        AuthSvc["AuthService<br/>JWT issue / rotate<br/>(ADR-0014)"]
+        BookingSvc["BookingService<br/>state machine<br/>(DRAFT → HOLD → CONFIRMED)"]
+        AvailabilitySvc["AvailabilityService<br/>slot calculation<br/>(cached per ADR-0008)"]
+        CatalogSvc["CatalogService"]
+        PaymentRouter["PaymentRouter<br/>selects provider by Location<br/>(ADR-0015)"]
+        PriceCalc["PriceCalculator Protocol<br/>(ADR-0009)"]
+        AIClient["AIClient<br/>HTTP to sportlegion_ai"]
+        AuditWriter["AuditWriter<br/>synchronous audit_logs<br/>(ADR-0011)"]
+    end
+
+    subgraph Domain["Domain models (SQLAlchemy)"]
+        Booking["Booking"]
+        User["User"]
+        Location["Location"]
+        Service["Service"]
+        Trainer["Trainer"]
+        Payment["Payment"]
+        Membership["Membership"]
+    end
+
+    subgraph Adapters["Adapters"]
+        PG[("PostgreSQL<br/>via PgBouncer")]
+        Redis[("Redis local + shared")]
+        RMQ[("RabbitMQ publisher")]
+        MinIO[("MinIO client")]
+        PaymentClient["sportlegion_payments client<br/>(payments extracted per ADR-0071;<br/>booking no longer holds providers)"]
+    end
+
+    Upstream --> Router
+    Router --> Middleware
+    Middleware --> DTOs
+    DTOs --> Services
+    Services --> Mappers
+    Mappers --> Domain
+
+    AuthSvc --> User
+    BookingSvc --> Booking
+    BookingSvc --> AvailabilitySvc
+    BookingSvc --> PriceCalc
+    BookingSvc --> PaymentRouter
+    BookingSvc --> AuditWriter
+    AvailabilitySvc --> Redis
+    PaymentRouter --> PaymentClient
+
+    Domain --> PG
+    Services --> Redis
+    Services --> RMQ
+    Services --> MinIO
+    AIClient --> |HTTPS| AIExt["sportlegion_ai"]
+
+    classDef ui fill:#1168bd,stroke:#0b4884,color:#fff
+    classDef svc fill:#438dd5,stroke:#2e6295,color:#fff
+    classDef model fill:#85bbf0,stroke:#5083b7,color:#000
+    classDef ext fill:#999,stroke:#6b6b6b,color:#fff
+    classDef store fill:#63c7b2,stroke:#3f8577,color:#000
+    class Router,Middleware,DTOs,Mappers ui
+    class AuthSvc,BookingSvc,AvailabilitySvc,CatalogSvc,PaymentRouter,PriceCalc,AIClient,AuditWriter svc
+    class Booking,User,Location,Service,Trainer,Payment,Membership model
+    class BotClient,WebClient,Admin,AIExt ext
+    class PG,Redis,RMQ,MinIO,PaymentClient store

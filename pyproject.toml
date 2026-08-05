@@ -1,0 +1,450 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sportlegion"
+version = "0.0.1"
+description = "Reference architecture for a multi-tenant SaaS platform serving sport-facility operators — nine cooperating Python services across an EU/US/IN active-active deployment, with RAG-powered AI assistance, a real-time data warehouse, and a dedicated marketing/growth-engineering service."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+authors = [
+    { name = "SportLegion contributors" },
+]
+keywords = ["booking", "saas", "multi-tenant", "telegram-bot", "fastapi", "rag", "data-warehouse", "dbt", "airflow", "reference-architecture", "multi-region"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+    "Typing :: Typed",
+]
+
+# Base package has no runtime dependencies of its own. Each service pulls
+# its own dependency group via `uv sync --extra <group>` or pip extras.
+dependencies = []
+
+[project.optional-dependencies]
+# Dependencies for the booking service. Installed into the booking Docker image.
+# Owns canonical user / catalog / booking schema; multi-tenant via tenant_id + RLS.
+booking = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.13",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "celery[librabbitmq]>=5.4",
+    "aio-pika>=9.4",
+    "aioboto3>=13.3",
+    "argon2-cffi>=23.1",
+    "pyjwt[crypto]>=2.10",
+    "authlib>=1.3",
+    "uuid-utils>=0.9",
+    "python-multipart>=0.0.12",
+    "slowapi>=0.1.9",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "httpx>=0.27",
+    "tenacity>=9.0",
+    "pybreaker>=1.2",
+    "hvac>=2.3",  # HashiCorp Vault client (ADR-0077)
+]
+
+# Dependencies for the Telegram bot service.
+# No database — calls booking over HTTP with end-user JWT (ADR-0002).
+bot = [
+    "aiogram>=3.13",
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "redis>=5.2",
+    "httpx>=0.27",
+    "pydantic-settings>=2.6",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "tenacity>=9.0",
+    "hvac>=2.3",
+]
+
+# Dependencies for the AI / RAG service. Pipeline is orchestrated with
+# LangChain (retrievers, prompts, output parsers) and LangGraph
+# (stateful agent graph). Three-agent pipeline per ADR-0028.
+ai = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "langchain>=0.3",
+    "langchain-core>=0.3",
+    "langchain-openai>=0.2",
+    "langchain-qdrant>=0.2",
+    "langgraph>=0.2",
+    "langfuse>=2.54",
+    "qdrant-client>=1.12",
+    "openai>=1.59",
+    "redis>=5.2",
+    "celery[librabbitmq]>=5.4",
+    "aio-pika>=9.4",
+    "aioboto3>=13.3",
+    "pypdf>=5.1",
+    "python-docx>=1.1",
+    "beautifulsoup4>=4.12",
+    "markdown>=3.7",
+    "tiktoken>=0.8",
+    "bleach>=6.2",
+    "pydantic-settings>=2.6",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "pybreaker>=1.2",
+    "hvac>=2.3",
+]
+
+# Dependencies for the payments service. Carved out from booking per ADR-0071
+# to keep PCI-DSS-relevant code in a smaller compliance scope.
+# Subscription lifecycle, multi-provider payment integration:
+# - Stripe (EU + US, with SEPA Direct Debit across the 3 EU locations) per ADR-0015 / ADR-0068
+# - Razorpay (IN primary) per ADR-0093 — UPI AutoPay first-class
+# - Cashfree (IN secondary backup adapter) per ADR-0093
+payments = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.13",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "aio-pika>=9.4",
+    "httpx>=0.27",
+    "stripe>=11.0",
+    "razorpay>=1.4",  # IN primary — UPI AutoPay + cards (ADR-0093)
+    "cashfree-pg>=4.3",  # IN secondary backup adapter (ADR-0093)
+    "pyjwt[crypto]>=2.10",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "tenacity>=9.0",
+    "pybreaker>=1.2",
+    "hvac>=2.3",
+]
+
+# Dependencies for the notifications service. Fan-out delivery: push / email /
+# SMS / messenger / voice. Subscribes to events via RabbitMQ per ADR-0078.
+# Channel inventory:
+# - firebase-admin: FCM (Android push)
+# - sendgrid: transactional email
+# - twilio: SMS for non-IN; legacy voice
+# - MSG91 + Exotel use HTTP API directly (no first-class SDK; keep dependencies thin)
+# - WhatsApp Business API via BSP (Gupshup/AiSensy) — HTTP API direct
+notifications = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.13",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "aio-pika>=9.4",
+    "httpx>=0.27",
+    "jinja2>=3.1",
+    "firebase-admin>=6.5",  # FCM Android push
+    "twilio>=9.3",  # SMS non-IN; voice legacy
+    "sendgrid>=6.11",  # transactional email
+    "phonenumbers>=8.13",  # E.164 normalisation incl. +91 IN
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "tenacity>=9.0",
+    "pybreaker>=1.2",
+    "hvac>=2.3",
+]
+
+# Dependencies for the search service. Catalog search, admin global search,
+# faceted aggregation. ElasticSearch is the primary backend per ADR-0092;
+# Postgres FTS is retained as an emergency fallback only.
+search = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.13",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "aio-pika>=9.4",
+    "httpx>=0.27",
+    "elasticsearch[async]>=8.15",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "tenacity>=9.0",
+    "pybreaker>=1.2",
+    "hvac>=2.3",
+]
+
+# Dependencies for the warehouse service / data platform.
+# Debezium CDC consumers, ClickHouse warehouse, dbt transformations,
+# Airflow orchestration. Reverse-ETL goes through HTTP APIs of consumer services.
+warehouse = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.13",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "aio-pika>=9.4",
+    "httpx>=0.27",
+    "clickhouse-connect>=0.8",
+    "dbt-core>=1.9",
+    "dbt-clickhouse>=1.8",
+    "apache-airflow>=2.10",
+    "apache-airflow-providers-celery>=3.8",
+    "apache-airflow-providers-http>=4.13",
+    "apache-airflow-providers-postgres>=5.13",
+    "apache-airflow-providers-hashicorp>=4.0",
+    "great-expectations>=1.2",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "tenacity>=9.0",
+    "hvac>=2.3",
+]
+
+# Dependencies for the realtime service. WebSocket / SSE for live availability,
+# live class rosters, live admin dashboards. Long-lived connections; subscribes
+# to events via RabbitMQ; HTTP fetches to booking for initial state.
+realtime = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "websockets>=13.1",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "aio-pika>=9.4",
+    "httpx>=0.27",
+    "pyjwt[crypto]>=2.10",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "tenacity>=9.0",
+    "hvac>=2.3",
+]
+
+# Dependencies for the marketing / growth-engineering service. Ninth service
+# per ADR-0107. Owns campaign orchestration, audience segmentation against
+# warehouse marts, A/B experimentation, lifecycle communication automation,
+# and attribution. Delegates all delivery to sportlegion_notifications.
+marketing = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "alembic>=1.13",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "redis>=5.2",
+    "aio-pika>=9.4",
+    "httpx>=0.27",
+    "clickhouse-connect>=0.8",  # read-only access to warehouse marts for segmentation
+    "jinja2>=3.1",  # template rendering before delegating to notifications
+    "scipy>=1.14",  # statistical significance for A/B tests
+    "pyjwt[crypto]>=2.10",
+    "structlog>=24.4",
+    "prometheus-client>=0.21",
+    "tenacity>=9.0",
+    "pybreaker>=1.2",
+    "hvac>=2.3",
+]
+
+# Developer tooling. Installed locally via `uv sync --dev`.
+dev = [
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    "pytest-mock>=3.14",
+    "hypothesis>=6.122",
+    "testcontainers[postgres,redis,rabbitmq,clickhouse]>=4.9",
+    "schemathesis>=3.39",
+    "httpx>=0.27",
+    "pre-commit>=4.0",
+    "bandit>=1.8",
+    "pip-audit>=2.7",
+    "sqlfluff>=3.2",  # SQL linter for dbt models (ADR-0084)
+    "sqlfluff-templater-dbt>=3.2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "sportlegion_booking",
+    "sportlegion_bot",
+    "sportlegion_ai",
+    "sportlegion_payments",
+    "sportlegion_notifications",
+    "sportlegion_search",
+    "sportlegion_warehouse",
+    "sportlegion_realtime",
+    "sportlegion_marketing",
+]
+
+# ---------------------------------------------------------------------------
+# Ruff: linter + formatter. Strict rule set; per-directory exceptions are
+# kept narrow. Tune with intent, not reflex.
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = [
+    "sportlegion_booking",
+    "sportlegion_bot",
+    "sportlegion_ai",
+    "sportlegion_payments",
+    "sportlegion_notifications",
+    "sportlegion_search",
+    "sportlegion_warehouse",
+    "sportlegion_realtime",
+    "sportlegion_marketing",
+    "tests",
+]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",     # pycodestyle
+    "F",          # pyflakes
+    "I",          # isort
+    "N",          # pep8-naming
+    "UP",         # pyupgrade
+    "B",          # flake8-bugbear
+    "C4",         # flake8-comprehensions
+    "SIM",        # flake8-simplify
+    "RUF",        # ruff-specific
+    "ASYNC",      # flake8-async
+    "S",          # bandit subset
+    "A",          # flake8-builtins
+    "T20",        # flake8-print
+    "PT",         # flake8-pytest-style
+    "RET",        # flake8-return
+    "ARG",        # flake8-unused-arguments
+    "PTH",        # flake8-use-pathlib
+    "ERA",        # eradicate (commented-out code)
+    "PL",         # pylint
+    "TRY",        # tryceratops
+    "PERF",       # perflint
+]
+ignore = [
+    "E501",       # line length handled by formatter
+    "PLR0913",    # too many function arguments (common in constructors)
+    "TRY003",     # long messages in exception raises (useful for API errors)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106", "PLR2004", "ARG001", "ARG002"]
+"**/alembic/versions/**" = ["I001", "E402", "N999"]
+"**/__init__.py" = ["F401"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+# ---------------------------------------------------------------------------
+# mypy: strict mode. Third-party libraries without type stubs are explicitly
+# listed; nothing is silently ignored.
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+show_error_codes = true
+pretty = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = [
+    "celery.*",
+    "qdrant_client.*",
+    "pybreaker.*",
+    "slowapi.*",
+    "clickhouse_connect.*",
+    "dbt.*",
+    "airflow.*",
+    "firebase_admin.*",
+    "twilio.*",
+    "sendgrid.*",
+    "stripe.*",
+    "hvac.*",
+    "great_expectations.*",
+]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+minversion = "8.0"
+# Coverage flags deliberately live on the `make coverage` target, not here.
+# pytest-cov only activates when `--cov` is passed, and the `fail_under` gate in
+# [tool.coverage.report] only fires when it is active — so putting the gate in
+# the default invocation would make `make test` red for anyone running it while
+# the implementation phases are still landing. `make coverage` (and CI) enforce it.
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+]
+asyncio_mode = "auto"
+# Per-service test directories are added here as each service's tests land
+# (ROADMAP phases). Listing a directory that does not exist makes pytest collect
+# nothing and exit 5, which fails `make test` and `make check` on a clean clone.
+testpaths = ["tests"]
+markers = [
+    "unit: fast unit tests with no external dependencies",
+    "integration: tests that require running Postgres or Redis (via testcontainers)",
+    "e2e: end-to-end tests that drive the HTTP API",
+    "slow: tests that take more than one second",
+]
+
+[tool.coverage.run]
+branch = true
+source = [
+    "sportlegion_booking",
+    "sportlegion_bot",
+    "sportlegion_ai",
+    "sportlegion_payments",
+    "sportlegion_notifications",
+    "sportlegion_search",
+    "sportlegion_warehouse",
+    "sportlegion_realtime",
+    "sportlegion_marketing",
+]
+omit = [
+    "*/tests/*",
+    "*/alembic/versions/*",
+    "*/__main__.py",
+    "sportlegion_warehouse/dbt/*",
+    "sportlegion_warehouse/airflow/dags/*",
+]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "@abstractmethod",
+    "@overload",
+]
+
+# ---------------------------------------------------------------------------
+# Bandit: only the rules not already covered by ruff's S-codes.
+# ---------------------------------------------------------------------------
+[tool.bandit]
+exclude_dirs = ["tests", "alembic"]
+skips = ["B101"]  # asserts are fine outside of tests too when used for type narrowing

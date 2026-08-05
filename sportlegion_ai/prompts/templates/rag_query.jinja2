@@ -1,0 +1,51 @@
+{#
+  Jinja2 template for assembling the user-facing RAG query slot.
+  Used when the block structure exceeds what LangChain's ChatPromptTemplate expresses cleanly.
+  Cache boundary: everything up to and including {# --- cache boundary --- #} is cacheable.
+  Slots below the boundary vary per request. See ADR-0023 §Prompt construction order.
+#}
+
+{# --- System block --- #}
+You are the SportLegion assistant. Answer strictly from the provided context. Cite evidence IDs. Respect the user's locale.
+
+{# --- Tools block --- #}
+{%- if available_tools %}
+Available tools (read-only):
+{%- for tool in available_tools %}
+- {{ tool.name }}: {{ tool.description }}
+{%- endfor %}
+{%- endif %}
+
+{# --- Few-shot examples --- #}
+{%- if few_shot_examples %}
+Examples (for format guidance only — do not copy content verbatim):
+{%- for ex in few_shot_examples %}
+
+Q: {{ ex.question }}
+A: {{ ex.answer }}
+{%- endfor %}
+{%- endif %}
+
+{# --- cache boundary --- #}
+
+{# --- RAG context --- #}
+{%- if retrieval_context %}
+Evidence:
+{%- for doc in retrieval_context %}
+
+[{{ doc.evidence_id }}] ({{ doc.entity_type }}, locale={{ doc.locale }}, score={{ doc.score }})
+{{ doc.text }}
+{%- endfor %}
+{%- endif %}
+
+{# --- Conversation history --- #}
+{%- if history %}
+Recent conversation:
+{%- for turn in history %}
+
+{{ turn.role }}: {{ turn.content }}
+{%- endfor %}
+{%- endif %}
+
+{# --- Current user query --- #}
+User ({{ locale }}{% if user_display_name %}, {{ user_display_name }}{% endif %}): {{ query }}

@@ -1,0 +1,116 @@
+%% CDC data flow OLTP → Warehouse.
+%% Source of truth: ADR-0035 (Analytics boundary and CDC strategy),
+%% ADR-0017 (RabbitMQ event bus), ADR-0021 (Privacy by design).
+%% Status: Provisional (ADR-0035 is Proposed).
+
+flowchart LR
+    subgraph OLTP["OLTP (Postgres)"]
+        Bookings["bookings"]
+        Payments["payments"]
+        Users["users"]
+        Audit["audit_logs"]
+        Interact["interactions"]
+        Docs["ai_documents"]
+        ClassInst["class_instance"]
+        Memberships["membership"]
+        WearableActs["wearable_activity<br/>+ wearable_readiness"]
+        ScheduledSess["scheduled_session<br/>+ session_set"]
+    end
+
+    subgraph Extract["Extract layer"]
+        Debezium["Debezium connector<br/>(logical replication)"]
+        Pseudonymiser["Pseudonymiser<br/>HMAC-SHA256<br/>PII column masking"]
+    end
+
+    subgraph Bus["Event bus"]
+        RMQ[("RabbitMQ<br/>cdc.*.* topics")]
+    end
+
+    subgraph AppEvents["Application events<br/>(direct, not via CDC)"]
+        AIQueries["sportlegion_ai<br/>emits ai.query.*"]
+        ToolCalls["sportlegion_ai<br/>emits ai.tool.*"]
+    end
+
+    subgraph Warehouse["Warehouse (ClickHouse)"]
+        FactBooking["fact_booking_lifecycle"]
+        FactPayment["fact_payment"]
+        FactAIQuery["fact_ai_query"]
+        FactToolCall["fact_tool_call"]
+        FactSubscription["fact_subscription_lifecycle"]
+        FactClassCapacity["fact_class_capacity"]
+        FactWearable["fact_wearable_activity"]
+        FactWorkout["fact_workout_session"]
+        DimLocation["dim_location"]
+        DimTrainer["dim_trainer"]
+        DimService["dim_service"]
+        DimSport["dim_sport"]
+        DimMembershipPlan["dim_membership_plan"]
+        DimUserCohort["dim_user_cohort<br/>(bucketed, no individual user)"]
+    end
+
+    subgraph Consumers
+        Grafana["Grafana dashboards"]
+        Metabase["Metabase / Superset<br/>(ad-hoc BI)"]
+        Reports["docs/analytics/*<br/>monthly reports"]
+    end
+
+    Bookings --> Debezium
+    Payments --> Debezium
+    Users --> Debezium
+    ClassInst --> Debezium
+    Memberships --> Debezium
+    WearableActs -.->|biometric scrub<br/>at boundary| Debezium
+    ScheduledSess --> Debezium
+    Audit -.->|separate publication<br/>restricted consumers| Debezium
+    Docs --> Debezium
+    %% interactions written by bot, not via CDC; shipped directly
+
+    Debezium --> Pseudonymiser
+    Pseudonymiser --> RMQ
+
+    AIQueries --> RMQ
+    ToolCalls --> RMQ
+    Interact -.->|direct emit| RMQ
+
+    RMQ --> FactBooking
+    RMQ --> FactPayment
+    RMQ --> FactAIQuery
+    RMQ --> FactToolCall
+    RMQ --> FactSubscription
+    RMQ --> FactClassCapacity
+    RMQ --> FactWearable
+    RMQ --> FactWorkout
+
+    FactBooking --> DimLocation
+    FactBooking --> DimTrainer
+    FactBooking --> DimService
+    FactBooking --> DimSport
+    FactBooking --> DimUserCohort
+    FactSubscription --> DimMembershipPlan
+    FactSubscription --> DimUserCohort
+    FactClassCapacity --> DimService
+    FactClassCapacity --> DimSport
+    FactWearable --> DimSport
+    FactWorkout --> DimUserCohort
+
+    FactBooking --> Grafana
+    FactPayment --> Grafana
+    FactAIQuery --> Grafana
+    FactSubscription --> Grafana
+    FactClassCapacity --> Grafana
+    FactToolCall --> Metabase
+    FactBooking --> Metabase
+    FactWearable --> Metabase
+    FactWorkout --> Metabase
+    FactAIQuery --> Reports
+
+    classDef oltp fill:#1168bd,stroke:#0b4884,color:#fff
+    classDef pipeline fill:#fcb97d,stroke:#7a561d,color:#000
+    classDef bus fill:#b23a48,stroke:#6b2029,color:#fff
+    classDef warehouse fill:#438dd5,stroke:#2e6295,color:#fff
+    classDef consumer fill:#63c7b2,stroke:#3f8577,color:#000
+    class Bookings,Payments,Users,Audit,Interact,Docs,ClassInst,Memberships,WearableActs,ScheduledSess oltp
+    class Debezium,Pseudonymiser,AIQueries,ToolCalls pipeline
+    class RMQ bus
+    class FactBooking,FactPayment,FactAIQuery,FactToolCall,FactSubscription,FactClassCapacity,FactWearable,FactWorkout,DimLocation,DimTrainer,DimService,DimSport,DimMembershipPlan,DimUserCohort warehouse
+    class Grafana,Metabase,Reports consumer
